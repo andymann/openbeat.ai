@@ -86,19 +86,25 @@ for f in "${files[@]}"; do
   curl -s "https://openbeat.ai$f"
 done | grep -oE "(/api/[a-zA-Z0-9/_\$\{}-]+|`/api/[^'\"` ]+)" | sort -u
 ```
-## December 1st, 26 finding: realtime WebSocket broadcast leaks every user's generations
+## December 1st, 26 finding: Socket.IO results are not gated client-side (possible cross-user broadcast — unverified)
 
-The generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The server **broadcasts every job's events to all connected sockets** instead of scoping them to the user who started the job. The web UI hides this only by filtering client-side on `task_id`, but the data is on the wire for anyone.
+Generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The web UI only distinguishes whose result is whose by **filtering client-side on `task_id`** — the server does not appear to gate delivery in the UI layer. That raised the question of whether results are actually scoped to the originating user server-side, or just hidden by the client.
 
-Verified live: a second Socket.IO client that sent **no Bearer token** and **joined no room** received another session's `oneshot-progress` / `oneshot-complete` events in real time, matched by `task_id`. The `*-complete` payloads (`oneshot-complete`, `generation-complete`, `audio-to-midi-complete`, `bpm-complete`, ...) carry the full result:
+**What is confirmed.** A second Socket.IO client that sent **no Bearer token** and **joined no room** still received this account's job events (`oneshot-progress` / `oneshot-complete`), matched by `task_id`, in real time. So delivery is **not** gated on presenting the app's Bearer token on the socket, and the `*-complete` payloads carry the full result:
 
 - the **prompt text**
 - **MP3 and WAV URLs** (public CloudFront bucket)
 - internal **track id**, style, duration, album-cover URL
 
-So an unauthenticated listener can passively harvest every user's prompts and audio as they are generated — the realtime counterpart to the old `/api/tracks/public` dump. Yield depends on live traffic (it catches new jobs, not the back-catalogue).
+**What is NOT confirmed — important caveat.** Every test was run from a **single account on a single IP**. A coordinated run (one window listening, another running a generation) only proved that the *same account* receives its own jobs across independent connections — which is expected behaviour, not a leak. Whether a **different** user's jobs reach an unrelated listener has **not** been verified, because no second account was available to test with. The token-less socket result is consistent with three different server behaviours, and the available evidence does not distinguish them:
 
-Minimal listener:
+1. **Global broadcast** (`io.emit` to all sockets) — a real cross-user leak affecting everyone.
+2. **Per-account scoping**, e.g. keyed off an `api.openbeat.ai` cookie sent on the socket handshake (invisible to page scripts) — **not** a leak.
+3. **Per-IP / per-network scoping** — a partial leak limited to the same network.
+
+To settle it, repeat the coordinated test with a genuinely different account on a different network/device: if that account's job (e.g. an identifiable prompt) shows up on an unrelated listener's socket, it is a confirmed cross-user leak; if not, delivery is scoped and this is not a cross-user issue.
+
+Probe socket (receives *your own* account's jobs; does **not** by itself prove a cross-user leak — see caveat):
 
 ```js
 const ws = new WebSocket('wss://api.openbeat.ai/socket.io/?EIO=4&transport=websocket');
@@ -111,8 +117,6 @@ ws.onmessage = m => {
   }
 };
 ```
-
-Root cause: the server emits results with a global `io.emit` (or an unscoped room) rather than a per-user room keyed off the authenticated socket.
 
 ### Note on the one-shot sample generator
 
