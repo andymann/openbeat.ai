@@ -86,3 +86,34 @@ for f in "${files[@]}"; do
   curl -s "https://openbeat.ai$f"
 done | grep -oE "(/api/[a-zA-Z0-9/_\$\{}-]+|`/api/[^'\"` ]+)" | sort -u
 ```
+## Finding: realtime WebSocket broadcast leaks every user's generations
+
+The generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The server **broadcasts every job's events to all connected sockets** instead of scoping them to the user who started the job. The web UI hides this only by filtering client-side on `task_id`, but the data is on the wire for anyone.
+
+Verified live: a second Socket.IO client that sent **no Bearer token** and **joined no room** received another session's `oneshot-progress` / `oneshot-complete` events in real time, matched by `task_id`. The `*-complete` payloads (`oneshot-complete`, `generation-complete`, `audio-to-midi-complete`, `bpm-complete`, ...) carry the full result:
+
+- the **prompt text**
+- **MP3 and WAV URLs** (public CloudFront bucket)
+- internal **track id**, style, duration, album-cover URL
+
+So an unauthenticated listener can passively harvest every user's prompts and audio as they are generated — the realtime counterpart to the old `/api/tracks/public` dump. Yield depends on live traffic (it catches new jobs, not the back-catalogue).
+
+Minimal listener:
+
+```js
+const ws = new WebSocket('wss://api.openbeat.ai/socket.io/?EIO=4&transport=websocket');
+ws.onmessage = m => {
+  if (m.data === '2') return ws.send('3');       // ping -> pong
+  if (m.data[0] === '0') return ws.send('40');   // open -> connect default namespace
+  if (m.data.startsWith('42')) {
+    const [name, p] = JSON.parse(m.data.slice(2));
+    if (name.endsWith('-complete')) console.log(name, p.track?.prompt, p.conversion_path);
+  }
+};
+```
+
+Root cause: the server emits results with a global `io.emit` (or an unscoped room) rather than a per-user room keyed off the authenticated socket.
+
+### Note on the one-shot sample generator
+
+The one-shot sample endpoint is `POST /api/oneshot/start` with `{ prompt, audio_length }` (auth required; `audio_length` must be 5–120 s). It was returning `402 INSUFFICIENT_CREDITS` for a while — the error is passed through from the upstream generation provider, independent of your own account's remaining songs — and started working again once that was topped up. A completed job returns `conversion_path` (MP3) and `conversion_path_wav` (WAV) even on plans where `includesWav` is `false`.
