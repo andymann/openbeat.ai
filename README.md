@@ -86,7 +86,7 @@ for f in "${files[@]}"; do
   curl -s "https://openbeat.ai$f"
 done | grep -oE "(/api/[a-zA-Z0-9/_\$\{}-]+|`/api/[^'\"` ]+)" | sort -u
 ```
-## Finding: realtime WebSocket broadcast leaks every user's generations
+## December 1st, 26 finding: realtime WebSocket broadcast leaks every user's generations
 
 The generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The server **broadcasts every job's events to all connected sockets** instead of scoping them to the user who started the job. The web UI hides this only by filtering client-side on `task_id`, but the data is on the wire for anyone.
 
