@@ -102,7 +102,7 @@ Leaked per event (varies by job type — one-shot, full generation, cover, audio
 
 This is the realtime counterpart to the old `/api/tracks/public` dump: it catches new jobs as they happen (not the back-catalogue), and yield tracks live traffic. (Incidental bug: in `generation-complete`, `audio_url_wav` points at the same `.mp3` as `audio_url` — the "WAV" link is not actually a WAV.)
 
-Listener (Node 21+ has a global `WebSocket`; otherwise `npm i ws`):
+Listener (Node 21+ has a global `WebSocket`; otherwise `npm i ws`). A full version — logging the download URL, writing `capture.jsonl` + `schema.json`, and beeping on each catch — is in [`listen.js`](./listen.js); minimal form below:
 
 ```js
 const WebSocket = globalThis.WebSocket || require('ws');
