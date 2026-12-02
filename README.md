@@ -96,9 +96,11 @@ Leaked per event (varies by job type — one-shot, full generation, cover, audio
 
 - the **prompt text**
 - **MP3 / WAV URLs** (public CloudFront bucket, directly downloadable)
-- internal **track id**, style, duration, album-cover URL
+- internal **track id**, style, duration, title (a truncated copy of the prompt), album-cover URL
 
-This is the realtime counterpart to the old `/api/tracks/public` dump: it catches new jobs as they happen (not the back-catalogue), and yield tracks live traffic.
+**No creator identity is exposed.** Captured `oneshot-complete` and `generation-complete` payloads contain **no `userId`, email, or owner field** — only content and asset URLs. (The underlying DB track row *does* have `userId`, as seen via `/api/tracks/my-tracks`, but the broadcast uses a trimmed object that omits it.) So, unlike the old `/api/tracks/public` dump — which did leak `userId` — this vector exposes prompts and downloadable audio but **cannot** be used to attribute them to a specific user.
+
+This is the realtime counterpart to the old `/api/tracks/public` dump: it catches new jobs as they happen (not the back-catalogue), and yield tracks live traffic. (Incidental bug: in `generation-complete`, `audio_url_wav` points at the same `.mp3` as `audio_url` — the "WAV" link is not actually a WAV.)
 
 Listener (Node 21+ has a global `WebSocket`; otherwise `npm i ws`):
 
