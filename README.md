@@ -86,37 +86,45 @@ for f in "${files[@]}"; do
   curl -s "https://openbeat.ai$f"
 done | grep -oE "(/api/[a-zA-Z0-9/_\$\{}-]+|`/api/[^'\"` ]+)" | sort -u
 ```
-## December 1st, 26 finding: Socket.IO results are not gated client-side (possible cross-user broadcast — unverified)
+## December 1st, 26 finding: realtime WebSocket broadcast leaks every user's generations (CONFIRMED)
 
-Generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The web UI only distinguishes whose result is whose by **filtering client-side on `task_id`** — the server does not appear to gate delivery in the UI layer. That raised the question of whether results are actually scoped to the originating user server-side, or just hidden by the client.
+Generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The server **broadcasts every job's completion events to all connected sockets** instead of scoping them to the user who started the job. The web UI hides this only by filtering client-side on `task_id` — the data is on the wire for anyone who connects.
 
-**What is confirmed.** A second Socket.IO client that sent **no Bearer token** and **joined no room** still received this account's job events (`oneshot-progress` / `oneshot-complete`), matched by `task_id`, in real time. So delivery is **not** gated on presenting the app's Bearer token on the socket, and the `*-complete` payloads carry the full result:
+**Confirmed cross-user leak.** A passive listener (separate machine, its own account, **not generating anything**) received other users' `generation-complete` and `cover-complete` events in real time, each carrying a playable CloudFront audio URL. The captured tracks were clearly not produced by the listener. That rules out per-account scoping; per-IP scoping is excluded in practice because no other user was on the listener's network. So: a plain Socket.IO client, authenticated as any account or none, receives **every** user's finished jobs as they complete.
+
+Leaked per event (varies by job type — one-shot, full generation, cover, audio-to-midi, bpm):
 
 - the **prompt text**
-- **MP3 and WAV URLs** (public CloudFront bucket)
+- **MP3 / WAV URLs** (public CloudFront bucket, directly downloadable)
 - internal **track id**, style, duration, album-cover URL
 
-**What is NOT confirmed — important caveat.** Every test was run from a **single account on a single IP**. A coordinated run (one window listening, another running a generation) only proved that the *same account* receives its own jobs across independent connections — which is expected behaviour, not a leak. Whether a **different** user's jobs reach an unrelated listener has **not** been verified, because no second account was available to test with. The token-less socket result is consistent with three different server behaviours, and the available evidence does not distinguish them:
+This is the realtime counterpart to the old `/api/tracks/public` dump: it catches new jobs as they happen (not the back-catalogue), and yield tracks live traffic.
 
-1. **Global broadcast** (`io.emit` to all sockets) — a real cross-user leak affecting everyone.
-2. **Per-account scoping**, e.g. keyed off an `api.openbeat.ai` cookie sent on the socket handshake (invisible to page scripts) — **not** a leak.
-3. **Per-IP / per-network scoping** — a partial leak limited to the same network.
-
-To settle it, repeat the coordinated test with a genuinely different account on a different network/device: if that account's job (e.g. an identifiable prompt) shows up on an unrelated listener's socket, it is a confirmed cross-user leak; if not, delivery is scoped and this is not a cross-user issue.
-
-Probe socket (receives *your own* account's jobs; does **not** by itself prove a cross-user leak — see caveat):
+Listener (Node 21+ has a global `WebSocket`; otherwise `npm i ws`):
 
 ```js
+const WebSocket = globalThis.WebSocket || require('ws');
 const ws = new WebSocket('wss://api.openbeat.ai/socket.io/?EIO=4&transport=websocket');
+const pick = (p, ks) => { for (const k of ks) { const v = k.split('.').reduce((o,x)=>o&&o[x], p); if (v!=null) return v; } };
 ws.onmessage = m => {
-  if (m.data === '2') return ws.send('3');       // ping -> pong
-  if (m.data[0] === '0') return ws.send('40');   // open -> connect default namespace
-  if (m.data.startsWith('42')) {
-    const [name, p] = JSON.parse(m.data.slice(2));
-    if (name.endsWith('-complete')) console.log(name, p.track?.prompt, p.conversion_path);
-  }
+  const d = m.data;
+  if (d === '2') return ws.send('3');          // ping -> pong (keepalive)
+  if (d[0] === '0') return ws.send('40');      // open -> connect default namespace
+  if (!d.startsWith('42')) return;
+  const [name, p] = JSON.parse(d.slice(2));
+  if (!name.endsWith('-complete')) return;
+  const t = pick(p, ['track', 'tracks.0']) || p;
+  console.log(JSON.stringify({
+    ts: new Date().toISOString(), name,
+    task_id: pick(p, ['task_id','taskId']),
+    trackId: pick(t, ['id']),
+    prompt:  pick(t, ['prompt','description_prompt','description']),
+    url:     pick(p, ['conversion_path']) || pick(t, ['audio_url','audioUrl']),
+  }));
 };
 ```
+
+Root cause: the server emits results with a global `io.emit` (or an unscoped room) rather than a per-user room keyed off the authenticated socket. Fix: emit each result only to a room joined by the originating authenticated user.
 
 ### Note on the one-shot sample generator
 
