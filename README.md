@@ -15,6 +15,14 @@ I'll probably share other findings here, as well.
   
 
   
+## Command-line scripts
+
+[`cli/`](./cli/) holds two Python 3 scripts (standard library only) that generate tracks with your own account from the terminal instead of the website: `openbeat.py` (interactive: type a prompt, the track is generated, downloaded and played) and `openbeat_oneshot.py` (one track, prints the file path, exits). They take the same bearer token, separate `--sound` and `--lyrics` texts, and the site's three models (`--v1`, default v2, `--v3`). Parameters, examples and the generation endpoints they use are in [`cli/README.md`](./cli/README.md).
+
+```
+python3 cli/openbeat_oneshot.py -t "$TOKEN" --sound "ambient trip-hop, 90 bpm, lush pads, lots of reverb" --lyrics "don't go breaking my heart"
+```
+
 ## OpenBeat.ai API Endpoints
 This is a list of publicly available API  endpoints.
 Base URL: `https://openbeat.ai`
