@@ -94,7 +94,9 @@ for f in "${files[@]}"; do
   curl -s "https://openbeat.ai$f"
 done | grep -oE "(/api/[a-zA-Z0-9/_\$\{}-]+|`/api/[^'\"` ]+)" | sort -u
 ```
-## December 1st, 26 finding: realtime WebSocket broadcast leaks every user's generations (CONFIRMED)
+## Findings: realtime WebSocket broadcast leaks every user's generations (CONFIRMED)
+  
+tl;dr: You can run a listener and receive every audio that is created by everyone who has an account at openbeat.ai. You do not need any authentication for this. You get the prompt, the mp3 and the cover.
 
 Generation results are delivered over a Socket.IO connection to `wss://api.openbeat.ai`. The server **broadcasts every job's completion events to all connected sockets** instead of scoping them to the user who started the job. The web UI hides this only by filtering client-side on `task_id` — the data is on the wire for anyone who connects.
 
